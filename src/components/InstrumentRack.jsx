@@ -27,7 +27,10 @@ export default function InstrumentRack({
     overlayMode,
     setOverlayMode,
     customFileName,
+    hasCustomSamples,
     handleFileUpload,
+    restoreCustomData,
+    exitCustomData,
     csvChannels,
     selectedChannelIdx,
     handleSelectChannel,
@@ -112,6 +115,26 @@ export default function InstrumentRack({
                         <div style={{ fontSize: '0.72rem', color: 'var(--warn)', marginTop: 4 }}>
                             {importError}
                         </div>
+                    )}
+                    {hasCustomSamples && signalType !== 'custom' && (
+                        <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ width: '100%', marginTop: 6, justifyContent: 'center', fontSize: '0.74rem' }}
+                            onClick={restoreCustomData}
+                        >
+                            ↩ Return to {customFileName || 'Uploaded File'}
+                        </button>
+                    )}
+                    {hasCustomSamples && signalType === 'custom' && customFileName && (
+                        <button
+                            type="button"
+                            className="btn"
+                            style={{ width: '100%', marginTop: 6, justifyContent: 'center', fontSize: '0.74rem' }}
+                            onClick={exitCustomData}
+                        >
+                            ✕ Exit File (Synthetic Mode)
+                        </button>
                     )}
                 </div>
 
