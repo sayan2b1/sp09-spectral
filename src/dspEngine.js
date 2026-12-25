@@ -1,6 +1,6 @@
 /**
  * ===================================================================================================
- *  SP09 / SPEC-01: ADVANCED DSP ENGINE
+ *  SP09: ADVANCED DSP ENGINE
  *  Windowing Effects, Spectral Leakage, Bluestein Arbitrary-N FFT, and Telemetry Quantification
  * ===================================================================================================
  * 

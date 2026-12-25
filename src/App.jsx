@@ -39,7 +39,7 @@ export default function App() {
 
     const [activePreset, setActivePreset] = useState('leakage'); // 'coherent' | 'leakage' | 'twotone' | 'zeropad' | null
 
-    // DSP Parameters (matching & extending Ahmad's SPEC-01)
+    // DSP Parameters (SP09)
     const [signalType, setSignalType] = useState('sine');
     const [f0, setF0] = useState(50.0);
     const [fs, setFs] = useState(1000);
@@ -209,7 +209,7 @@ export default function App() {
         setActivePreset(null);
     };
 
-    // Reference Setups matching Ahmad's exact presets
+    // Reference Setups
     const applyPreset = (preset) => {
         if (isMicActive) toggleMicrophone();
         setFs(1000);
@@ -390,7 +390,7 @@ export default function App() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `SPEC01_Spectral_Leakage_N${N}_T${duration.toFixed(3)}s.csv`;
+        a.download = `SP09_Spectral_Leakage_N${N}_T${duration.toFixed(3)}s.csv`;
         a.click();
     };
 

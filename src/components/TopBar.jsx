@@ -33,7 +33,7 @@ export default function TopBar({
                     {theme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode'}
                 </button>
 
-                <span className="app-badge">SPEC-01</span>
+                <span className="app-badge">SP09</span>
                 <span className="brand-text">Spectral Leakage Analyzer</span>
             </div>
 
