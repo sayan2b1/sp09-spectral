@@ -54,7 +54,6 @@ export default function App() {
     // Audio / File / Live Mic input
     const [customSamples, setCustomSamples] = useState(null);
     const [customFileName, setCustomFileName] = useState('');
-    const [customFs, setCustomFs] = useState(null);
     const [csvChannels, setCsvChannels] = useState(null);
     const [selectedChannelIdx, setSelectedChannelIdx] = useState(0);
     const [removeDc, setRemoveDc] = useState(true);
@@ -166,7 +165,6 @@ export default function App() {
                 })));
                 setSelectedChannelIdx(parsed.defaultChannelIdx);
                 setCustomSamples(cappedSamples);
-                setCustomFs(nextFs);
                 setFs(nextFs);
                 setDuration(cappedSamples.length / nextFs);
                 setRemoveDc(true);
@@ -185,7 +183,6 @@ export default function App() {
                     setCsvChannels(null);
                     setSelectedChannelIdx(0);
                     setCustomSamples(samples);
-                    setCustomFs(audioCtx.sampleRate);
                     setFs(audioCtx.sampleRate);
                     setDuration(numSamples / audioCtx.sampleRate);
                     setRemoveDc(true);
@@ -212,78 +209,43 @@ export default function App() {
         setActivePreset(null);
     };
 
-    const restoreCustomData = () => {
-        if (!customSamples || customSamples.length === 0) return;
-        const targetFs = customFs || fs;
-        setFs(targetFs);
-        setDuration(customSamples.length / targetFs);
-        setSignalType('custom');
-        setActivePreset(null);
-    };
-
-    const exitCustomData = () => {
-        setSignalType('sine');
-        setFs(1000);
-        setF0(50.0);
-        setDuration(0.21);
-        setPrimaryWindow('Hann');
-        setCompareWindow('Rectangular');
-        setOverlayMode('ch1_ch2');
-        setZeroPadFactor(1);
-        setMagScale('db');
-        setActivePreset('leakage');
-    };
-
-    // Reference Setups: when viewing an imported CSV/audio file, keep the file loaded
-    // and only apply the preset's windowing / overlay / zero-pad settings so users can analyze it.
+    // Reference Setups matching Ahmad's exact presets
     const applyPreset = (preset) => {
-        const keepCustomData = !isMicActive && signalType === 'custom' && customSamples && customSamples.length > 0;
         if (isMicActive) toggleMicrophone();
+        setFs(1000);
         setActivePreset(preset);
 
-        if (!keepCustomData) {
-            setFs(1000);
-        }
-
         if (preset === 'coherent') {
-            if (!keepCustomData) {
-                setSignalType('sine');
-                setF0(50.0);
-                setDuration(0.20); // 200 samples -> exactly 10.000 cycles
-            }
+            setSignalType('sine');
+            setF0(50.0);
+            setDuration(0.20); // 200 samples -> exactly 10.000 cycles
             setPrimaryWindow('Rectangular');
             setCompareWindow('none');
             setOverlayMode('ch1_ch2');
             setZeroPadFactor(1);
             setMagScale('db');
         } else if (preset === 'leakage') {
-            if (!keepCustomData) {
-                setSignalType('sine');
-                setF0(50.0);
-                setDuration(0.21); // 210 samples -> exactly 10.500 cycles (half-bin leakage)
-            }
+            setSignalType('sine');
+            setF0(50.0);
+            setDuration(0.21); // 210 samples -> exactly 10.500 cycles (half-bin leakage)
             setPrimaryWindow('Hann');
             setCompareWindow('Rectangular');
             setOverlayMode('ch1_ch2');
             setZeroPadFactor(1);
             setMagScale('db');
         } else if (preset === 'twotone') {
-            if (!keepCustomData) {
-                setSignalType('two_tone');
-                setF0(50.0);
-                setDuration(0.21);
-            }
+            setSignalType('two_tone');
+            setF0(50.0);
+            setDuration(0.21);
             setPrimaryWindow('Blackman');
             setCompareWindow('Rectangular');
             setOverlayMode('ch1_ch2');
             setZeroPadFactor(2);
             setMagScale('db');
         } else if (preset === 'zeropad') {
-            if (!keepCustomData) {
-                setSignalType('sine');
-                setF0(50.0);
-                setDuration(0.15); // 150 samples -> 7.5 cycles
-            }
+            setSignalType('sine');
+            setF0(50.0);
+            setDuration(0.15); // 150 samples -> 7.5 cycles
             setPrimaryWindow('Rectangular');
             setCompareWindow('Hann');
             setOverlayMode('ch1_ch2');
@@ -299,19 +261,11 @@ export default function App() {
         setFs(val);
         // Keep N locked to the imported capture length when user updates fs for a custom file
         if (signalType === 'custom' && customSamples && customSamples.length > 0) {
-            setCustomFs(val);
             setDuration(customSamples.length / val);
         }
         setActivePreset(null);
     };
-    const onSetSignalType = (val) => {
-        if (val === 'custom' && customSamples && customSamples.length > 0) {
-            restoreCustomData();
-            return;
-        }
-        setSignalType(val);
-        setActivePreset(null);
-    };
+    const onSetSignalType = (val) => { setSignalType(val); setActivePreset(null); };
     const onSetPrimaryWindow = (val) => { setPrimaryWindow(val); setActivePreset(null); };
     const onSetCompareWindow = (val) => { setCompareWindow(val); setActivePreset(null); };
     const onSetZeroPadFactor = (val) => { setZeroPadFactor(val); setActivePreset(null); };
@@ -497,10 +451,7 @@ export default function App() {
                     overlayMode={overlayMode}
                     setOverlayMode={onSetOverlayMode}
                     customFileName={customFileName}
-                    hasCustomSamples={Boolean(customSamples && customSamples.length > 0)}
                     handleFileUpload={handleFileUpload}
-                    restoreCustomData={restoreCustomData}
-                    exitCustomData={exitCustomData}
                     csvChannels={csvChannels}
                     selectedChannelIdx={selectedChannelIdx}
                     handleSelectChannel={handleSelectChannel}
@@ -511,41 +462,6 @@ export default function App() {
 
                 <main className="viewport">
                     <div className="viewport-content">
-                        {signalType === 'custom' && customFileName && !isMicActive && (
-                            <div
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 12,
-                                    flexWrap: 'wrap',
-                                    padding: '8px 12px',
-                                    background: 'var(--accent-soft)',
-                                    border: '1px solid var(--accent)',
-                                    borderRadius: 6,
-                                    fontSize: '0.80rem',
-                                    color: 'var(--text-main)'
-                                }}
-                            >
-                                <span>
-                                    Analyzing file: <strong>{customFileName}</strong>
-                                    {csvChannels && csvChannels[selectedChannelIdx] ? ` · ${csvChannels[selectedChannelIdx].name}` : ''}
-                                    {` · ${N} pts @ ${fs} Hz`}
-                                    <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
-                                        (Presets switch window &amp; FFT settings)
-                                    </span>
-                                </span>
-                                <button
-                                    type="button"
-                                    className="btn"
-                                    style={{ minHeight: 26, padding: '2px 8px', fontSize: '0.74rem' }}
-                                    onClick={exitCustomData}
-                                >
-                                    ✕ Exit File
-                                </button>
-                            </div>
-                        )}
-
                         {/* TRACE A: Time Domain Windowing */}
                         <TimeDomainChart
                             timeData={timeData}
