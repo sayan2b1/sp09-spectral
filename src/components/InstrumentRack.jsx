@@ -27,8 +27,16 @@ export default function InstrumentRack({
     overlayMode,
     setOverlayMode,
     customFileName,
-    handleFileUpload
+    handleFileUpload,
+    csvChannels,
+    selectedChannelIdx,
+    handleSelectChannel,
+    removeDc,
+    setRemoveDc,
+    importError
 }) {
+    const STANDARD_FS = [500, 1000, 2000, 4000, 8000, 10000, 50000, 100000];
+    const hasCustomFs = !STANDARD_FS.includes(fs);
     return (
         <aside className={`sidebar ${isSidebarOpen ? 'open' : 'closed'}`}>
             <div className="sidebar-header-mobile">
@@ -82,11 +90,15 @@ export default function InstrumentRack({
                 <div className="control-group">
                     <label>Sampling Rate (fₛ)</label>
                     <select value={fs} onChange={(e) => setFs(Number(e.target.value))}>
+                        {hasCustomFs && <option value={fs}>{fs} Hz (Detected)</option>}
                         <option value={500}>500 Hz</option>
                         <option value={1000}>1000 Hz (Standard Lab)</option>
                         <option value={2000}>2000 Hz</option>
                         <option value={4000}>4000 Hz</option>
                         <option value={8000}>8000 Hz (Telephony)</option>
+                        <option value={10000}>10000 Hz (10 kSPS)</option>
+                        <option value={50000}>50000 Hz (50 kSPS)</option>
+                        <option value={100000}>100000 Hz (PixelPulse2 ADALM1000)</option>
                     </select>
                 </div>
 
@@ -95,8 +107,39 @@ export default function InstrumentRack({
                         <span>Custom Audio / CSV</span>
                         {customFileName && <strong style={{ color: 'var(--accent)', maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis' }}>{customFileName}</strong>}
                     </label>
-                    <input type="file" accept=".wav,.mp3,.csv,.txt" onChange={handleFileUpload} />
+                    <input type="file" accept=".wav,.mp3,.csv,.tsv,.txt" onChange={handleFileUpload} />
+                    {importError && (
+                        <div style={{ fontSize: '0.72rem', color: 'var(--warn)', marginTop: 4 }}>
+                            {importError}
+                        </div>
+                    )}
                 </div>
+
+                {signalType === 'custom' && csvChannels && csvChannels.length > 1 && (
+                    <div className="control-group">
+                        <label>CSV Signal Channel</label>
+                        <select value={selectedChannelIdx} onChange={(e) => handleSelectChannel(Number(e.target.value))}>
+                            {csvChannels.map((ch, idx) => (
+                                <option key={`${ch.name}-${idx}`} value={idx}>
+                                    {ch.name} ({ch.samples.length} pts)
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
+                {signalType === 'custom' && (
+                    <div className="control-group">
+                        <label className="checkbox-item" style={{ marginBottom: 0 }}>
+                            <input
+                                type="checkbox"
+                                checked={removeDc}
+                                onChange={(e) => setRemoveDc(e.target.checked)}
+                            />
+                            <span>Remove DC Offset (AC-couple)</span>
+                        </label>
+                    </div>
+                )}
             </div>
 
             {/* SECTION 2: WINDOW & CAPTURE */}

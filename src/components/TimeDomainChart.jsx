@@ -13,6 +13,15 @@ export default function TimeDomainChart({ timeData, primaryWindow, theme }) {
     const envColor = isLight ? '#0f172a' : '#f8fafc';
     const windowedColor = WINDOW_COLORS[primaryWindow] || (isLight ? '#dc2626' : '#ef4444');
 
+    const maxAbs = timeData.reduce(
+        (m, d) => Math.max(m, Math.abs(d.raw || 0), Math.abs(d.windowed || 0), Math.abs(d.envelope || 0)),
+        0
+    );
+    const useDefaultY = maxAbs <= 1.2;
+    const yBound = useDefaultY ? 1.2 : Number((maxAbs * 1.15).toPrecision(2));
+    const yDomain = [-yBound, yBound];
+    const yTicks = useDefaultY ? [-1.0, -0.5, 0, 0.5, 1.0] : undefined;
+
     const tooltipContentStyle = isLight
         ? { backgroundColor: '#ffffff', borderColor: '#cbd5e1', color: '#0f172a', borderRadius: '6px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }
         : { backgroundColor: '#111827', borderColor: '#374151', color: '#f9fafb', borderRadius: '6px' };
@@ -41,8 +50,8 @@ export default function TimeDomainChart({ timeData, primaryWindow, theme }) {
                             fontSize={11}
                         />
                         <YAxis
-                            domain={[-1.2, 1.2]}
-                            ticks={[-1.0, -0.5, 0, 0.5, 1.0]}
+                            domain={yDomain}
+                            ticks={yTicks}
                             stroke={axisColor}
                             fontSize={11}
                             label={{ value: 'Amplitude', angle: -90, position: 'insideLeft', offset: 12, style: { fill: axisColor, fontSize: 11 } }}

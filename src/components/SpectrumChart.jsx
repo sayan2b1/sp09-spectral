@@ -20,8 +20,19 @@ export default function SpectrumChart({
     const axisColor = isLight ? '#64748b' : '#9ca3af';
     const isDb = magScale === 'db';
 
-    const yDomain = isDb ? [-110, 6] : [0, 1.1];
-    const yTicks = isDb ? [0, -20, -40, -60, -80, -100] : [0, 0.2, 0.4, 0.6, 0.8, 1.0];
+    const maxVal = spectrumData.reduce((m, d) => {
+        let local = m;
+        for (const key in d) {
+            if (key !== 'freq' && Number.isFinite(d[key]) && d[key] > local) local = d[key];
+        }
+        return local;
+    }, -Infinity);
+    const yDomain = isDb
+        ? [-110, maxVal > 6 ? Math.ceil(maxVal / 10) * 10 + 6 : 6]
+        : [0, maxVal > 1.1 ? Number((maxVal * 1.12).toPrecision(2)) : 1.1];
+    const yTicks = isDb
+        ? (maxVal > 6 ? undefined : [0, -20, -40, -60, -80, -100])
+        : (maxVal > 1.1 ? undefined : [0, 0.2, 0.4, 0.6, 0.8, 1.0]);
     const yLabel = isDb ? 'Magnitude (dB)' : 'Magnitude (Linear)';
 
     const tooltipContentStyle = isLight

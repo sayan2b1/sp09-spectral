@@ -191,11 +191,144 @@ export function fftRadix2(re, im, inverse = false) {
 }
 
 /**
+ * Parses uploaded CSV / TSV / TXT signal data into named numeric channels.
+ * Handles:
+ *  - Multi-column exports with headers (e.g. PixelPulse2: 0A_Voltage,0A_Current,0B_Voltage,0B_Current)
+ *  - Timestamp columns (auto-estimates sampling rate fs and excludes timestamps from signal channels)
+ *  - Single-column headerless numeric files (e.g. sample_signal.csv)
+ */
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+export function parseSignalCSV(text) {
+    const rawLines = text
+        .replace(/^\uFEFF/, '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('#'));
+
+    if (rawLines.length === 0) {
+        return { channels: [], defaultChannelIdx: 0, detectedFs: null, isPixelPulse2: false };
+    }
+
+    const firstLine = rawLines[0];
+    let delimiter = ',';
+    if (firstLine.includes(',')) delimiter = ',';
+    else if (firstLine.includes('\t')) delimiter = '\t';
+    else if (firstLine.includes(';')) delimiter = ';';
+    else delimiter = /\s+/;
+
+    const splitRow = (line) =>
+        line.split(delimiter).map((cell) => cell.trim().replace(/^["']|["']$/g, ''));
+
+    const firstCells = splitRow(firstLine);
+    const hasHeader = firstCells.some((cell) => cell.length > 0 && !STRICT_NUMBER_RE.test(cell));
+    const headers = hasHeader
+        ? firstCells.map((cell, idx) => cell || `CH${idx + 1}`)
+        : firstCells.map((_, idx) => (firstCells.length === 1 ? 'Signal' : `CH${idx + 1}`));
+
+    const startRow = hasHeader ? 1 : 0;
+    const colCount = headers.length;
+    const columns = Array.from({ length: colCount }, () => []);
+
+    for (let r = startRow; r < rawLines.length; r++) {
+        const cells = splitRow(rawLines[r]);
+        if (cells.length === 0) continue;
+
+        // If headerless single-column file has multiple whitespace-separated tokens per line, collect them all
+        if (!hasHeader && colCount === 1 && cells.length > 1) {
+            for (const cell of cells) {
+                if (STRICT_NUMBER_RE.test(cell)) columns[0].push(Number(cell));
+            }
+            continue;
+        }
+
+        if (cells.length < colCount) continue;
+        let rowHasNumeric = false;
+        const parsedRow = new Array(colCount);
+        for (let c = 0; c < colCount; c++) {
+            const val = STRICT_NUMBER_RE.test(cells[c]) ? Number(cells[c]) : NaN;
+            parsedRow[c] = val;
+            if (Number.isFinite(val)) rowHasNumeric = true;
+        }
+        if (!rowHasNumeric) continue;
+
+        for (let c = 0; c < colCount; c++) {
+            if (Number.isFinite(parsedRow[c])) columns[c].push(parsedRow[c]);
+        }
+    }
+
+    // Detect timestamp column (header match + monotonically increasing values)
+    let detectedFs = null;
+    const signalChannels = [];
+
+    for (let c = 0; c < colCount; c++) {
+        const samples = columns[c];
+        if (samples.length === 0) continue;
+
+        const name = headers[c];
+        const isTimeHeader = /^(?:time|timestamp|t)(?:\s*\(.*\))?$/i.test(name);
+        if (isTimeHeader && samples.length >= 2 && colCount > 1) {
+            let monotonic = true;
+            const checkLimit = Math.min(samples.length - 1, 50);
+            for (let i = 0; i < checkLimit; i++) {
+                if (samples[i + 1] <= samples[i]) {
+                    monotonic = false;
+                    break;
+                }
+            }
+            if (monotonic) {
+                const span = samples[samples.length - 1] - samples[0];
+                if (span > 0) {
+                    const estFs = Math.round((samples.length - 1) / span);
+                    if (estFs >= 1 && estFs <= 10_000_000) detectedFs = estFs;
+                }
+                continue;
+            }
+        }
+
+        signalChannels.push({ name, samples });
+    }
+
+    if (signalChannels.length === 0) {
+        return { channels: [], defaultChannelIdx: 0, detectedFs, isPixelPulse2: false };
+    }
+
+    // Detect ADALM1000 PixelPulse2 export headers (e.g. 0A_Voltage, 0A_Current, 0B_Voltage, 0B_Current)
+    const isPixelPulse2 = signalChannels.some((ch) => /^\d+[AB]_(Voltage|Current)$/i.test(ch.name));
+    if (detectedFs === null && isPixelPulse2) {
+        detectedFs = 100000;
+    }
+
+    // Pick best default channel: prefer voltage channel with meaningful amplitude swing, else highest variance
+    let defaultChannelIdx = 0;
+    let bestScore = -1;
+    signalChannels.forEach((ch, idx) => {
+        const arr = ch.samples;
+        const step = arr.length > 1000 ? Math.ceil(arr.length / 1000) : 1;
+        let min = Infinity, max = -Infinity;
+        for (let i = 0; i < arr.length; i += step) {
+            if (arr[i] < min) min = arr[i];
+            if (arr[i] > max) max = arr[i];
+        }
+        const range = max - min;
+        const voltageBonus = /voltage|volt/i.test(ch.name) ? 100 : 1;
+        const score = range * voltageBonus;
+        if (score > bestScore) {
+            bestScore = score;
+            defaultChannelIdx = idx;
+        }
+    });
+
+    return { channels: signalChannels, defaultChannelIdx, detectedFs, isPixelPulse2 };
+}
+
+/**
  * Bluestein's Arbitrary-Length Exact FFT Algorithm.
  * Allows computing exact N-point DFT for ANY integer N in O(N log N).
  */
 export function bluesteinFFT(inputReal) {
     const n = inputReal.length;
+    if (n <= 0) return { re: new Float64Array(0), im: new Float64Array(0) };
     const re = new Float64Array(n);
     const im = new Float64Array(n);
     re.set(inputReal);
@@ -327,14 +460,20 @@ export function computeSpectrum(x, windowType, fs, zeroPadFactor = 1) {
  */
 export function quantifyWindowMetrics(wType, N, fs, magDB, N_interp = 8192) {
     const w = generateWindow(wType, N);
-    const real = new Float64Array(N_interp);
-    const imag = new Float64Array(N_interp);
+    // Ensure FFT interpolation size is a power of 2 with >=4x oversampling of N (capped at 65536 for speed)
+    // so finite-N sidelobe peaks and nulls remain accurate even on large 10,000-sample captures.
+    let interpSize = 1;
+    const targetInterp = Math.max(2, N_interp, Math.min(65536, N * 4), N);
+    while (interpSize < targetInterp) interpSize <<= 1;
+
+    const real = new Float64Array(interpSize);
+    const imag = new Float64Array(interpSize);
     real.set(w);
 
     fftRadix2(real, imag, false);
 
     const maxWinMag = Math.hypot(real[0], imag[0]);
-    const halfInterp = N_interp >> 1;
+    const halfInterp = interpSize >> 1;
     const winDB = new Float64Array(halfInterp);
 
     for (let k = 0; k < halfInterp; k++) {
@@ -350,11 +489,11 @@ export function quantifyWindowMetrics(wType, N, fs, magDB, N_interp = 8192) {
             break;
         }
     }
-    const width3dB_Hz = 2.0 * k3dB * (fs / N_interp);
+    const width3dB_Hz = 2.0 * k3dB * (fs / interpSize);
     const width3dB_Bins = width3dB_Hz / (fs / N);
 
     const mainLobeBins = WINDOW_SPECS[wType]?.mainLobeBins || 2;
-    const binsPerInterp = N_interp / N;
+    const binsPerInterp = interpSize / N;
     const searchStart = Math.max(1, Math.round(mainLobeBins * binsPerInterp * 0.70));
     const searchEnd = Math.min(halfInterp - 1, Math.round(mainLobeBins * binsPerInterp * 1.45));
 
@@ -366,7 +505,7 @@ export function quantifyWindowMetrics(wType, N, fs, magDB, N_interp = 8192) {
             kNull = k;
         }
     }
-    const nullWidth_Hz = 2.0 * kNull * (fs / N_interp);
+    const nullWidth_Hz = 2.0 * kNull * (fs / interpSize);
     const nullWidth_Bins = nullWidth_Hz / (fs / N);
 
     let maxSidelobe = -100.0;

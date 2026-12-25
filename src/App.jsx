@@ -4,6 +4,7 @@ import {
     WINDOW_SPECS,
     WINDOW_TYPES,
     generateSignal,
+    parseSignalCSV,
     computeSpectrum,
     quantifyWindowMetrics
 } from './dspEngine';
@@ -53,6 +54,10 @@ export default function App() {
     // Audio / File / Live Mic input
     const [customSamples, setCustomSamples] = useState(null);
     const [customFileName, setCustomFileName] = useState('');
+    const [csvChannels, setCsvChannels] = useState(null);
+    const [selectedChannelIdx, setSelectedChannelIdx] = useState(0);
+    const [removeDc, setRemoveDc] = useState(true);
+    const [importError, setImportError] = useState('');
     const [isMicActive, setIsMicActive] = useState(false);
 
     const micIntervalRef = useRef(null);
@@ -123,34 +128,85 @@ export default function App() {
         };
     }, []);
 
-    // File Upload (.wav / .csv)
+    // File Upload (.wav / .mp3 / .csv / .tsv / .txt — including PixelPulse2 multi-column exports)
     const handleFileUpload = async (e) => {
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
         if (!file) return;
+        setImportError('');
         setCustomFileName(file.name);
 
-        if (file.name.endsWith('.csv') || file.name.endsWith('.txt')) {
-            const text = await file.text();
-            const nums = text.split(/[\s,]+/).map(parseFloat).filter((v) => !isNaN(v));
-            if (nums.length > 0) {
-                setCustomSamples(nums);
-                setDuration(nums.length / fs);
+        const lowerName = file.name.toLowerCase();
+        const isTextData = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt');
+
+        try {
+            if (isTextData) {
+                const rawBuf = await file.arrayBuffer();
+                const bytes = new Uint8Array(rawBuf);
+                let encoding = 'utf-8';
+                if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+                    encoding = 'utf-16le';
+                } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+                    encoding = 'utf-16be';
+                }
+                const text = new TextDecoder(encoding).decode(rawBuf);
+                const parsed = parseSignalCSV(text);
+                if (!parsed.channels.length) {
+                    setImportError('No numeric signal columns found in this file.');
+                    return;
+                }
+
+                const chosen = parsed.channels[parsed.defaultChannelIdx];
+                const nextFs = parsed.detectedFs || fs;
+                const cappedSamples = chosen.samples.slice(0, 16384);
+
+                setCsvChannels(parsed.channels.map((ch) => ({
+                    name: ch.name,
+                    samples: ch.samples.slice(0, 16384)
+                })));
+                setSelectedChannelIdx(parsed.defaultChannelIdx);
+                setCustomSamples(cappedSamples);
+                setFs(nextFs);
+                setDuration(cappedSamples.length / nextFs);
+                setRemoveDc(true);
                 setSignalType('custom');
                 setActivePreset(null);
+            } else {
+                const arrayBuffer = await file.arrayBuffer();
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                try {
+                    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+                    const channelData = audioBuffer.getChannelData(0);
+                    const numSamples = Math.min(1024, channelData.length);
+                    const startOffset = Math.min(1000, Math.floor(channelData.length / 4));
+                    const samples = Array.from(channelData.slice(startOffset, startOffset + numSamples));
+
+                    setCsvChannels(null);
+                    setSelectedChannelIdx(0);
+                    setCustomSamples(samples);
+                    setFs(audioCtx.sampleRate);
+                    setDuration(numSamples / audioCtx.sampleRate);
+                    setRemoveDc(true);
+                    setSignalType('custom');
+                    setActivePreset(null);
+                } finally {
+                    audioCtx.close().catch(() => {});
+                }
             }
-        } else {
-            const arrayBuffer = await file.arrayBuffer();
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-            const channelData = audioBuffer.getChannelData(0);
-            const numSamples = Math.min(1024, channelData.length);
-            const startOffset = Math.min(1000, Math.floor(channelData.length / 4));
-            setCustomSamples(Array.from(channelData.slice(startOffset, startOffset + numSamples)));
-            setFs(audioCtx.sampleRate);
-            setDuration(numSamples / audioCtx.sampleRate);
-            setSignalType('custom');
-            setActivePreset(null);
+        } catch (err) {
+            setImportError(`Could not parse "${file.name}". Please upload a valid CSV, TXT, WAV, or MP3 file.`);
+        } finally {
+            // Allow re-uploading the same filename after fixing or switching
+            e.target.value = '';
         }
+    };
+
+    const handleSelectChannel = (idx) => {
+        if (!csvChannels || !csvChannels[idx]) return;
+        const nextSamples = csvChannels[idx].samples;
+        setSelectedChannelIdx(idx);
+        setCustomSamples(nextSamples);
+        setDuration(nextSamples.length / fs);
+        setActivePreset(null);
     };
 
     // Reference Setups matching Ahmad's exact presets
@@ -201,36 +257,54 @@ export default function App() {
     // Manual setters that unlatch activePreset when user customizes parameters
     const onSetF0 = (val) => { setF0(val); setActivePreset(null); };
     const onSetDuration = (val) => { setDuration(val); setActivePreset(null); };
-    const onSetFs = (val) => { setFs(val); setActivePreset(null); };
+    const onSetFs = (val) => {
+        setFs(val);
+        // Keep N locked to the imported capture length when user updates fs for a custom file
+        if (signalType === 'custom' && customSamples && customSamples.length > 0) {
+            setDuration(customSamples.length / val);
+        }
+        setActivePreset(null);
+    };
     const onSetSignalType = (val) => { setSignalType(val); setActivePreset(null); };
     const onSetPrimaryWindow = (val) => { setPrimaryWindow(val); setActivePreset(null); };
     const onSetCompareWindow = (val) => { setCompareWindow(val); setActivePreset(null); };
     const onSetZeroPadFactor = (val) => { setZeroPadFactor(val); setActivePreset(null); };
     const onSetOverlayMode = (val) => { setOverlayMode(val); setActivePreset(null); };
 
-    // Exact Sample count N (arbitrary integer)
-    const N = Math.max(16, Math.round(fs * duration));
+    // Exact Sample count N (clamped to safe upper bound to prevent browser OOM)
+    const N = Math.min(16384, Math.max(16, Math.round(fs * duration)));
     const actualT = N / fs;
     const cycles = f0 * actualT;
     const isCoherent = Math.abs(cycles - Math.round(cycles)) < 1e-4;
 
     // Core DSP computation
     const { timeData, spectrumData, metricsList, ch1Psll, leakedPowerRatio, nFFT } = useMemo(() => {
-        const x = generateSignal(signalType, N, fs, f0, 250, 0.025, customSamples);
+        const rawX = generateSignal(signalType, N, fs, f0, 250, 0.025, customSamples);
+        let x = rawX;
+        if (signalType === 'custom' && removeDc && rawX.length > 0) {
+            let mean = 0;
+            for (let i = 0; i < rawX.length; i++) mean += rawX[i];
+            mean /= rawX.length;
+            x = new Float64Array(rawX.length);
+            for (let i = 0; i < rawX.length; i++) x[i] = rawX[i] - mean;
+        }
+
+        // Guard zero-padding on very large custom captures so nFFT stays responsive (presets N<=210 untouched)
+        const effectiveZeroPad = Math.max(1, Math.min(zeroPadFactor, Math.floor(32768 / N)));
 
         // 1. Primary CH1 Spectrum
-        const ch1 = computeSpectrum(x, primaryWindow, fs, zeroPadFactor);
+        const ch1 = computeSpectrum(x, primaryWindow, fs, effectiveZeroPad);
 
         // 2. Reference CH2 Spectrum
         const ch2 = (compareWindow !== 'none' && compareWindow !== primaryWindow)
-            ? computeSpectrum(x, compareWindow, fs, zeroPadFactor)
+            ? computeSpectrum(x, compareWindow, fs, effectiveZeroPad)
             : null;
 
         // 3. Multi-Window spectra (if all_windows mode)
         const multiSpectra = {};
         if (overlayMode === 'all_windows') {
             selectedWindows.forEach((w) => {
-                multiSpectra[w] = computeSpectrum(x, w, fs, zeroPadFactor);
+                multiSpectra[w] = computeSpectrum(x, w, fs, effectiveZeroPad);
             });
         }
 
@@ -240,20 +314,32 @@ export default function App() {
         for (let n = 0; n < N; n += step) {
             tData.push({
                 sample: n,
-                time: Number((n / fs).toFixed(4)),
-                raw: Number(x[n].toFixed(3)),
-                envelope: Number(ch1.w[n].toFixed(3)),
-                windowed: Number(ch1.y[n].toFixed(3))
+                time: Number((n / fs).toFixed(5)),
+                raw: Number(x[n].toFixed(4)),
+                envelope: Number(ch1.w[n].toFixed(4)),
+                windowed: Number(ch1.y[n].toFixed(4))
             });
         }
 
-        // Frequency Domain Spectrum data
+        // Frequency Domain Spectrum data (peak-preserving bucket decimation when > 1024 bins)
         const isDb = magScale === 'db';
         const numBins = ch1.freqs.length;
         const sData = [];
         const freqStep = numBins > 1024 ? Math.ceil(numBins / 1024) : 1;
 
-        for (let k = 0; k < numBins; k += freqStep) {
+        for (let start = 0; start < numBins; start += freqStep) {
+            let k = start;
+            if (freqStep > 1) {
+                const end = Math.min(numBins, start + freqStep);
+                let bestMag = -1;
+                for (let j = start; j < end; j++) {
+                    if (ch1.magLinear[j] > bestMag) {
+                        bestMag = ch1.magLinear[j];
+                        k = j;
+                    }
+                }
+            }
+
             const freq = Number(ch1.freqs[k].toFixed(1));
             const point = {
                 freq,
@@ -275,9 +361,10 @@ export default function App() {
             sData.push(point);
         }
 
-        // Benchmark quantification metrics across all windows
+        // Benchmark quantification metrics across all windows (adaptive zero-pad for huge uploads)
+        const benchPad = N > 4096 ? 1 : (N > 1024 ? 2 : 4);
         const mList = WINDOW_TYPES.map((wType) => {
-            const spec = computeSpectrum(x, wType, fs, 4);
+            const spec = computeSpectrum(x, wType, fs, benchPad);
             const m = quantifyWindowMetrics(wType, N, fs, spec.magDb, 4096);
             m.leakedPowerRatio = spec.leakedPowerRatio;
             return m;
@@ -291,7 +378,7 @@ export default function App() {
             leakedPowerRatio: ch1.leakedPowerRatio,
             nFFT: ch1.nFFT
         };
-    }, [signalType, N, fs, f0, duration, primaryWindow, compareWindow, overlayMode, selectedWindows, zeroPadFactor, magScale, customSamples]);
+    }, [signalType, N, fs, f0, duration, primaryWindow, compareWindow, overlayMode, selectedWindows, zeroPadFactor, magScale, customSamples, removeDc]);
 
     // Export CSV
     const exportMetricsCSV = () => {
@@ -365,6 +452,12 @@ export default function App() {
                     setOverlayMode={onSetOverlayMode}
                     customFileName={customFileName}
                     handleFileUpload={handleFileUpload}
+                    csvChannels={csvChannels}
+                    selectedChannelIdx={selectedChannelIdx}
+                    handleSelectChannel={handleSelectChannel}
+                    removeDc={removeDc}
+                    setRemoveDc={setRemoveDc}
+                    importError={importError}
                 />
 
                 <main className="viewport">
